@@ -5,41 +5,43 @@ const ctx = canvas.getContext("2d");
 const heroImg = new Image();
 heroImg.src = "images/hero.png";
 const groundImg = new Image();
-groundImg.src = "images/ground.jpeg";
+groundImg.src = "images/new_ground.png";
 
 // Chest images
 const bronzeChestImg = new Image();
-bronzeChestImg.src = "images/BronzeChest.png";
+bronzeChestImg.src = "images/bronze_chest.png";
 const silverChestImg = new Image();
-silverChestImg.src = "images/Silver Chest.png";
+silverChestImg.src = "images/silver_chest.png";
 const goldChestImg = new Image();
-goldChestImg.src = "images/GOld CHest.png";
+goldChestImg.src = "images/gold_chest.png";
 const diamondChestImg = new Image();
-diamondChestImg.src = "images/Diamond Chest.png";
+diamondChestImg.src = "images/diamond_chest.png";
 const glowingChestImg = new Image();
 glowingChestImg.src = "images/glowing_chest.png";
-const multiplier2Img = new Image();
-multiplier2Img.src = "images/multiplier_2.png";
-const multiplier5Img = new Image();
-multiplier5Img.src = "images/multiplier_5.png";
-const multiplier10Img = new Image();
-multiplier10Img.src = "images/multiplier_10.png";
-const multiplier20Img = new Image();
-multiplier20Img.src = "images/multiplier_20.png";
-const multiplier50Img = new Image();
-multiplier50Img.src = "images/multiplier_50.png";
+const multiplier2xImg = new Image();
+multiplier2xImg.src = "images/2x.png";
+const multiplier10xImg = new Image();
+multiplier10xImg.src = "images/10x.png";
+const multiplier15xImg = new Image();
+multiplier15xImg.src = "images/15x.png";
+const multiplier40xImg = new Image();
+multiplier40xImg.src = "images/40x.png";
+const multiplier100xImg = new Image();
+multiplier100xImg.src = "images/100x.png";
 const bombImg = new Image();
 bombImg.src = "images/bomb.png";
+const explosionImg = new Image();
+explosionImg.src = "images/explosion.png";
 const emptyChestImg = new Image();
 emptyChestImg.src = "images/empty_chest.png";
 
 // Game variables
 let gameState = "menu"; // 'menu', 'playing', 'ended'
 let roundTimer = 0;
-const roundDuration = 7000; // 7 seconds in ms
-let groundX = 0;
-const groundSpeed = 2;
-const groundHeight = 50;
+const roundDuration = 10000; // 10 seconds in ms
+let groundX = -200;
+const groundSpeed = 1;
+const groundHeight = 100;
 let bet = 10;
 let currentOutcome = null;
 let finalPayout = 0;
@@ -55,7 +57,7 @@ const hero = {
   width: 100,
   height: 150,
 };
-let heroSpeed = 0.5; // Start slower
+let heroSpeed = 0.3; // Start slower
 
 let chests = [];
 let plannedChests = [];
@@ -69,11 +71,11 @@ function getImageForName(name) {
   if (name === "gold") return goldChestImg;
   if (name === "diamond") return diamondChestImg;
   if (name === "glowing") return glowingChestImg;
-  if (name === "x2") return multiplier2Img;
-  if (name === "x5") return multiplier5Img;
-  if (name === "x10") return multiplier10Img;
-  if (name === "x20") return multiplier20Img;
-  if (name === "x50") return multiplier50Img;
+  if (name === "x2") return multiplier2xImg;
+  if (name === "x10") return multiplier10xImg;
+  if (name === "x15") return multiplier15xImg;
+  if (name === "x40") return multiplier40xImg;
+  if (name === "x100") return multiplier100xImg;
   if (name === "bomb") return bombImg;
   return emptyChestImg;
 }
@@ -118,7 +120,7 @@ function prepareChestsForUI(outcome) {
   // Spread across visible area (guaranteed to be on-screen)
   const planned = ordered.map((chest, i) => {
     const x =
-      100 +
+      200 +
       i * ((canvas.width * 0.7) / Math.max(1, ordered.length)) +
       Math.random() * 40;
     return {
@@ -172,7 +174,7 @@ function startGame() {
     "Bomb positions:",
     plannedChests.filter((c) => c.name === "bomb").map((c) => c.x)
   );
-  groundX = 0;
+  groundX = -200;
   lastTime = performance.now();
 }
 
@@ -222,7 +224,7 @@ function update(delta) {
   // Update chests
   chests.forEach((chest) => {
     if (!chest.landed) {
-      chest.y += 10 * deltaFactor; // Faster fall
+      chest.y += 6 * deltaFactor; // Slower fall
       if (chest.y + chest.height >= canvas.height - groundHeight) {
         chest.landed = true;
         chest.y = canvas.height - groundHeight - chest.height;
@@ -330,12 +332,18 @@ function draw() {
 
   // Ground
   if (groundImg.complete) {
-    for (let i = 0; i < 2; i++) {
+    let imgWidth = groundImg.naturalWidth || groundImg.width;
+    let imgHeight = groundImg.naturalHeight || groundImg.height;
+    let scale = groundHeight / imgHeight;
+    let drawWidth = imgWidth * scale;
+    let numStrips = 40; // Enough strips to cover scrolling
+    for (let i = 0; i < numStrips; i++) {
+      let x = groundX + i * (drawWidth - 1) - cameraX; // Overlap by 1 pixel
       ctx.drawImage(
         groundImg,
-        groundX + i * canvas.width - cameraX,
+        x,
         canvas.height - groundHeight,
-        canvas.width,
+        drawWidth,
         groundHeight
       );
     }
@@ -408,7 +416,7 @@ function draw() {
 function restartGame() {
   gameState = "menu";
   roundTimer = 0;
-  hero.x = 100;
+  hero.x = 50;
   bet = 10;
   currentOutcome = null;
   finalPayout = 0;
