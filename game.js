@@ -36,7 +36,7 @@ emptyChestImg.src = "images/empty_chest.png";
 // Game variables
 let gameState = "menu"; // 'menu', 'playing', 'ended'
 let roundTimer = 0;
-const roundDuration = 5000; // 5 seconds in ms
+const roundDuration = 7000; // 7 seconds in ms
 let groundX = 0;
 const groundSpeed = 2;
 const groundHeight = 50;
@@ -47,6 +47,7 @@ let runningDisplayPayout = 0;
 let lastFramePayout = 0;
 let multiplierDisplayTime = 0;
 let lastTime = performance.now();
+let cameraX = 0; // Camera follows hero
 
 const hero = {
   x: 100,
@@ -54,7 +55,7 @@ const hero = {
   width: 100,
   height: 150,
 };
-let heroSpeed = 1; // Start slow
+let heroSpeed = 0.5; // Start slower
 
 let chests = [];
 let plannedChests = [];
@@ -62,36 +63,78 @@ let plannedChests = [];
 // Spawn control
 const chestsPerRound = 3;
 
-// Prepare chests for UI based on outcome
+function getImageForName(name) {
+  if (name === "bronze") return bronzeChestImg;
+  if (name === "silver") return silverChestImg;
+  if (name === "gold") return goldChestImg;
+  if (name === "diamond") return diamondChestImg;
+  if (name === "glowing") return glowingChestImg;
+  if (name === "x2") return multiplier2Img;
+  if (name === "x5") return multiplier5Img;
+  if (name === "x10") return multiplier10Img;
+  if (name === "x20") return multiplier20Img;
+  if (name === "x50") return multiplier50Img;
+  if (name === "bomb") return bombImg;
+  return emptyChestImg;
+}
+
 function prepareChestsForUI(outcome) {
-  let chests = outcome.chests.slice();
-  chests.sort(() => Math.random() - 0.5); // Randomize order
-  let planned = [];
-  for (let i = 0; i < chests.length; i++) {
-    let chest = chests[i];
-    // Assign correct image based on name
-    if (chest.name === "bronze") chest.img = bronzeChestImg;
-    else if (chest.name === "silver") chest.img = silverChestImg;
-    else if (chest.name === "gold") chest.img = goldChestImg;
-    else if (chest.name === "diamond") chest.img = diamondChestImg;
-    else if (chest.name === "glowing") chest.img = glowingChestImg;
-    else if (chest.name === "x2") chest.img = multiplier2Img;
-    else if (chest.name === "x5") chest.img = multiplier5Img;
-    else if (chest.name === "x10") chest.img = multiplier10Img;
-    else if (chest.name === "x20") chest.img = multiplier20Img;
-    else if (chest.name === "x50") chest.img = multiplier50Img;
-    else if (chest.name === "bomb") chest.img = bombImg;
-    else if (chest.name === "empty") chest.img = emptyChestImg;
-    let x = 200 + i * 150 + Math.random() * 100;
-    planned.push({
+  // clone and normalize the outcome chests
+  const raw = outcome.chests.map((c) => ({
+    name: c.name,
+    type:
+      c.type ||
+      (c.name && c.name.startsWith("x")
+        ? "multiplier"
+        : c.name === "bomb"
+        ? "bomb"
+        : c.value > 0
+        ? "additive"
+        : "empty"),
+    value: Number(c.value || 0),
+    img: getImageForName(c.name),
+  }));
+
+  // Order: additives -> multipliers -> empties -> bombs
+  const additives = raw.filter((c) => c.type === "additive");
+  const multipliers = raw.filter((c) => c.type === "multiplier");
+  const empties = raw.filter((c) => c.type === "empty");
+  const bombs = raw.filter((c) => c.type === "bomb");
+
+  // Optional: shuffle within groups to keep visual randomness
+  function shuffle(arr) {
+    for (let i = arr.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [arr[i], arr[j]] = [arr[j], arr[i]];
+    }
+  }
+  shuffle(additives);
+  shuffle(multipliers);
+  shuffle(empties);
+  shuffle(bombs);
+
+  const ordered = [...additives, ...multipliers, ...empties, ...bombs];
+
+  // Spread across visible area (guaranteed to be on-screen)
+  const planned = ordered.map((chest, i) => {
+    const x =
+      100 +
+      i * ((canvas.width * 0.7) / Math.max(1, ordered.length)) +
+      Math.random() * 40;
+    return {
       x,
       y: -50,
       width: 50,
       height: 50,
-      type: chest,
+      name: chest.name,
+      type: chest.type,
+      value: chest.value,
+      img: chest.img,
       spawned: false,
-    });
-  }
+      landed: false,
+    };
+  });
+
   return planned;
 }
 
@@ -115,6 +158,20 @@ function startGame() {
   finalPayout = currentOutcome.payout;
   runningDisplayPayout = 0;
   plannedChests = prepareChestsForUI(currentOutcome);
+  // after you get currentOutcome in startGame():
+  console.log("Outcome (raw):", currentOutcome);
+  console.log(
+    "PlannedChests (x positions):",
+    plannedChests.map((c) => c.x)
+  );
+  console.log(
+    "PlannedChests (names/types/values):",
+    plannedChests.map((c) => ({ name: c.name, type: c.type, value: c.value }))
+  );
+  console.log(
+    "Bomb positions:",
+    plannedChests.filter((c) => c.name === "bomb").map((c) => c.x)
+  );
   groundX = 0;
   lastTime = performance.now();
 }
@@ -135,9 +192,14 @@ requestAnimationFrame(gameLoop);
 function update(delta) {
   const deltaFactor = delta / 16.67; // 60FPS base
 
-  // Move hero with increasing speed
-  let currentSpeed = heroSpeed * Math.pow(1.1, roundTimer / 50); // Faster exponential increase
+  // Move hero with ease-in-out speed (slow-fast-slow)
+  let t = roundTimer / roundDuration; // 0 to 1
+  let ease = Math.sin(t * Math.PI); // 0 to 1 to 0
+  let currentSpeed = heroSpeed * (1 + ease * 4); // Base + up to 5x
   hero.x += currentSpeed * deltaFactor;
+
+  // Update camera to follow hero
+  cameraX = hero.x - canvas.width / 2;
 
   // Scroll ground
   groundX -= groundSpeed * deltaFactor;
@@ -178,22 +240,56 @@ function update(delta) {
   });
 
   // Collision
-  chests.forEach((chest, index) => {
+  for (let i = chests.length - 1; i >= 0; i--) {
+    const chest = chests[i];
     if (chest.landed && collides(hero, chest)) {
-      // Collect chest and apply its effect to running display
-      if (chest.type.type === "additive") {
-        runningDisplayPayout += chest.type.value;
-      } else if (chest.type.type === "multiplier") {
-        runningDisplayPayout *= chest.type.value;
-      } else if (chest.type.type === "bomb") {
-        runningDisplayPayout /= 2;
+      // Debug print full chest object (helps catch wrong types/values)
+      console.log(
+        "Collision ->",
+        JSON.stringify({
+          name: chest.name,
+          type: chest.type,
+          value: chest.value,
+        })
+      );
+
+      const before = Number(runningDisplayPayout);
+      let after = before;
+
+      if (chest.type === "additive") {
+        after = before + Number(chest.value);
+      } else if (chest.type === "multiplier") {
+        // ensure value is numeric and > 0
+        const v = Number(chest.value) || 1;
+        after = before * v;
+      } else if (chest.type === "bomb") {
+        after = before / 2;
+      } else {
+        // empty chest -> no change
+        after = before;
       }
-      // Ensure it doesn't exceed final
-      if (runningDisplayPayout > finalPayout / bet)
-        runningDisplayPayout = finalPayout / bet;
-      chests.splice(index, 1);
+
+      // apply
+      runningDisplayPayout = after;
+
+      console.log(
+        "Collected",
+        chest.name,
+        "type",
+        chest.type,
+        "value",
+        chest.value,
+        "before",
+        before,
+        "after",
+        runningDisplayPayout,
+        "payout",
+        runningDisplayPayout * bet
+      );
+
+      chests.splice(i, 1); // safe because we iterate backwards
     }
-  });
+  }
 }
 
 // Collision detection
@@ -237,7 +333,7 @@ function draw() {
     for (let i = 0; i < 2; i++) {
       ctx.drawImage(
         groundImg,
-        groundX + i * canvas.width,
+        groundX + i * canvas.width - cameraX,
         canvas.height - groundHeight,
         canvas.width,
         groundHeight
@@ -245,30 +341,35 @@ function draw() {
     }
   } else {
     ctx.fillStyle = "green";
-    ctx.fillRect(0, canvas.height - groundHeight, canvas.width, groundHeight);
+    ctx.fillRect(
+      -cameraX,
+      canvas.height - groundHeight,
+      canvas.width,
+      groundHeight
+    );
   }
 
   // Hero
   if (heroImg.complete)
-    ctx.drawImage(heroImg, hero.x, hero.y, hero.width, hero.height);
+    ctx.drawImage(heroImg, hero.x - cameraX, hero.y, hero.width, hero.height);
   else {
     ctx.fillStyle = "blue";
-    ctx.fillRect(hero.x, hero.y, hero.width, hero.height);
+    ctx.fillRect(hero.x - cameraX, hero.y, hero.width, hero.height);
   }
 
   // Chests
   chests.forEach((chest) => {
-    if (chest.type.img && chest.type.img.complete)
+    if (chest.img && chest.img.complete)
       ctx.drawImage(
-        chest.type.img,
-        chest.x,
+        chest.img,
+        chest.x - cameraX,
         chest.y,
         chest.width,
         chest.height
       );
     else {
       ctx.fillStyle = "red";
-      ctx.fillRect(chest.x, chest.y, chest.width, chest.height);
+      ctx.fillRect(chest.x - cameraX, chest.y, chest.width, chest.height);
     }
   });
 
@@ -276,7 +377,7 @@ function draw() {
   ctx.fillStyle = "white";
   ctx.font = "24px Arial";
   ctx.fillText(
-    "Current Multiplier: " + runningDisplayPayout.toFixed(2) + "x",
+    "Current Payout: $" + (runningDisplayPayout * bet).toFixed(2),
     10,
     30
   );
@@ -317,6 +418,7 @@ function restartGame() {
   chests = [];
   plannedChests = [];
   groundX = 0;
+  cameraX = 0;
   document.getElementById("menu").style.display = "block";
   document.getElementById("restartButton").style.display = "none";
 }

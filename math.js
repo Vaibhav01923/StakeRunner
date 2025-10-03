@@ -1,72 +1,25 @@
-// --- Images loaded in game.js ---
-
 // --- Additive chests (value, probability) ---
 const additiveChests = [
-  {
-    name: "bronze",
-    img: null,
-    type: "additive",
-    value: 0.33,
-    prob: 0.2,
-  },
-  {
-    name: "silver",
-    img: null,
-    type: "additive",
-    value: 1.0,
-    prob: 0.1,
-  },
-  { name: "gold", img: null, type: "additive", value: 1.5, prob: 0.05 },
-  {
-    name: "diamond",
-    img: null,
-    type: "additive",
-    value: 2.0,
-    prob: 0.02,
-  },
-  {
-    name: "glowing",
-    img: null,
-    type: "additive",
-    value: 10.0,
-    prob: 0.005,
-  },
+  { name: "bronze", type: "additive", value: 1, prob: 0.15 },
+  { name: "silver", type: "additive", value: 3, prob: 0.04 },
+  { name: "gold", type: "additive", value: 10, prob: 0.007 },
+  { name: "diamond", type: "additive", value: 25, prob: 0.0025 },
+  { name: "glowing", type: "additive", value: 100, prob: 0.0001 },
 ];
-const probNothing = 0.625;
+const probNothing = 0.8; // chance of nothing
 
 // --- Multiplier chests ---
 const multiplierChests = [
-  { name: "x2", img: null, type: "multiplier", value: 2, prob: 0.8 },
-  {
-    name: "x5",
-    img: null,
-    type: "multiplier",
-    value: 5,
-    prob: 0.164,
-  },
-  {
-    name: "x10",
-    img: null,
-    type: "multiplier",
-    value: 10,
-    prob: 0.03,
-  },
-  { name: "x20", img: null, type: "multiplier", value: 20, prob: 0.005 },
-  { name: "x50", img: null, type: "multiplier", value: 50, prob: 0.001 },
+  { name: "x2", type: "multiplier", value: 2, prob: 0.8 },
+  { name: "x10", type: "multiplier", value: 10, prob: 0.164 },
+  { name: "x15", type: "multiplier", value: 15, prob: 0.03 },
+  { name: "x40", type: "multiplier", value: 40, prob: 0.005 },
+  { name: "x100", type: "multiplier", value: 100, prob: 0.001 },
 ];
-const probMultiplierTrigger = 0.015;
+const probMultiplierTrigger = 0.5; // 50%
 
-// --- Bomb ---
-const bombChest = { name: "bomb", img: null, type: "bomb", value: 0.5 };
-const probBombTrigger = 0.1;
-
-// --- Empty ---
-const emptyChest = {
-  name: "empty",
-  img: null,
-  type: "empty",
-  value: 0,
-};
+// --- Bomb mechanics ---
+const bombProbs = [0.9, 0.7, 0.5]; // thresholds for 1, 2, 3 bombs
 
 // --- Helper: pick chest from weighted table ---
 function pickFromTable(table) {
@@ -99,67 +52,77 @@ function generateOutcome(bet = 1, chestsPerRound = 3) {
       }
     }
     if (!hit && roll > 1 - probNothing) {
-      chestResults.push(emptyChest);
+      chestResults.push({ name: "empty", value: 0, type: "empty" });
     }
   }
 
   // --- Roll multiplier ---
-  let multiplier = 1;
   if (totalAdditive > 0 && Math.random() < probMultiplierTrigger) {
     const picked = pickFromTable(multiplierChests);
     if (picked) {
-      multiplier = picked.value;
-      totalAdditive *= multiplier;
-      chestResults.push({ type: "multiplier", value: picked.value });
+      totalAdditive *= picked.value;
+      chestResults.push(picked);
     }
   }
 
-  // --- Roll bomb ---
-  let bombHit = false;
-  if (totalAdditive > 0 && Math.random() < probBombTrigger) {
-    totalAdditive /= 2;
-    bombHit = true;
-    chestResults.push({ type: "bomb", value: 0.5 });
+  // --- Roll bombs ---
+  let bombs = 0;
+  const randBomb = Math.random();
+  if (randBomb < bombProbs[2]) bombs = 3;
+  else if (randBomb < bombProbs[1]) bombs = 2;
+  else if (randBomb < bombProbs[0]) bombs = 1;
+
+  if (bombs > 0) {
+    totalAdditive /= 2 ** bombs;
+    for (let i = 0; i < bombs; i++) {
+      chestResults.push({ name: "bomb", value: 0, type: "bomb" });
+    }
   }
 
   const payout = totalAdditive * bet;
-  return { payout, chests: chestResults, totalAdditive, multiplier, bombHit };
+  return { payout, chests: chestResults, totalAdditive };
 }
 
 // --- RTP Simulation ---
 function simulateRTP(
-  numRounds = 1000000,
+  numRounds = 100000,
   bet = 1,
   chestsPerRound = 3,
   printSamples = 5
 ) {
   let totalReturn = 0;
+  let maxWin = 0;
   const sampleRounds = [];
 
   for (let i = 0; i < numRounds; i++) {
     const outcome = generateOutcome(bet, chestsPerRound);
     totalReturn += outcome.payout;
-    if (sampleRounds.length < printSamples) sampleRounds.push(outcome);
+
+    if (outcome.payout > maxWin) maxWin = outcome.payout;
+
+    if (sampleRounds.length < printSamples) {
+      sampleRounds.push(outcome);
+    }
   }
 
   const avgReturn = totalReturn / numRounds;
   const rtp = avgReturn / bet;
-  const stdev = Math.sqrt(
-    sampleRounds.reduce(
-      (acc, r) => acc + Math.pow(r.payout - avgReturn, 2),
-      0
-    ) / numRounds
-  );
-  const maxWin = Math.max(...sampleRounds.map((r) => r.payout));
 
   console.log(`Sample rounds (first ${printSamples}):`, sampleRounds);
   console.log(
-    `Simulated ${numRounds} rounds -> RTP: ${(rtp * 100).toFixed(2)}%`
+    `Simulated ${numRounds} rounds -> RTP: ${(rtp * 100).toFixed(
+      2
+    )}% | Max Win: ${maxWin.toFixed(2)}x`
   );
 
-  return { simulatedRounds: numRounds, avgReturn, rtp, stdev, maxWin };
+  return {
+    simulatedRounds: numRounds,
+    avgReturn,
+    rtp,
+    maxWin,
+  };
 }
 
 // --- Example ---
-const results = simulateRTP(1000000, 1, 3, 5);
+const results = simulateRTP(10000, 1, 3, 5);
 console.log("Overall results:", results);
