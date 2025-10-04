@@ -1,88 +1,59 @@
 import random
 import math
 
-# --- Additive chests (value, probability) ---
-additive_chests = [
-    {"name": "bronze", "value": 1, "prob": 0.15},
-    {"name": "silver", "value": 3, "prob": 0.04},
-    {"name": "gold", "value": 10, "prob": 0.007},
-    {"name": "diamond", "value": 25, "prob": 0.0025},
-    {"name": "glowing", "value": 100, "prob": 0.0001},
+# Paytable matching the JS game
+paytable = [
+    {"name": "bronze", "type": "additive", "value": 1.5, "prob": 0.2},
+    {"name": "silver", "type": "additive", "value": 2, "prob": 0.1},
+    {"name": "gold", "type": "additive", "value": 5, "prob": 0.02},
+    {"name": "x2", "type": "multiplier", "value": 2, "prob": 0.8},
+    {"name": "x10", "type": "multiplier", "value": 10, "prob": 0.164},
+    {"name": "x15", "type": "multiplier", "value": 15, "prob": 0.03},
+    {"name": "x40", "type": "multiplier", "value": 40, "prob": 0.005},
+    {"name": "x100", "type": "multiplier", "value": 100, "prob": 0.001},
+    {"name": "bomb", "type": "bomb", "value": 0.5, "prob": 0.1},
+    {"name": "empty", "type": "empty", "value": 0, "prob": 0.52},
 ]
-prob_nothing = 0.8
 
-# --- Multiplier chests ---
-multiplier_chests = [
-    {"name": "x2", "value": 2, "prob": 0.8},
-    {"name": "x10", "value": 10, "prob": 0.164},
-    {"name": "x15", "value": 15, "prob": 0.03},
-    {"name": "x40", "value": 40, "prob": 0.005},
-    {"name": "x100", "value": 100, "prob": 0.001},
-]
-prob_multiplier_trigger = 0.5
-
-# --- Bomb mechanics ---
-bomb_probs = [0.9, 0.7, 0.5]  # thresholds for 1, 2, 3 bombs
-
-# --- Helper: pick chest from weighted table ---
-def pick_from_table(table):
+# Helper: pick chest from weighted table
+def pick_random_chest():
     rand = random.random()
     cumulative = 0
-    for chest in table:
+    for chest in paytable:
         cumulative += chest["prob"]
         if rand < cumulative:
             return chest
-    return None
+    return paytable[-1]  # fallback to empty
 
-# --- Generate one round outcome ---
-def generate_outcome(bet=1, chests_per_round=3):
-    total_additive = 0
-    chest_results = []
-
-    # --- Roll additive chests ---
-    for _ in range(chests_per_round):
-        roll = random.random()
-        cumulative = 0
-        hit = False
-        for chest in additive_chests:
-            cumulative += chest["prob"]
-            if roll < cumulative:
-                total_additive += chest["value"]
-                chest_results.append(chest)
-                hit = True
-                break
-        if not hit and roll > 1 - prob_nothing:
-            chest_results.append({"name": "empty", "value": 0, "type": "empty"})
-
-    # --- Roll multiplier ---
-    multiplier = 1
-    if total_additive > 0 and random.random() < prob_multiplier_trigger:
-        picked = pick_from_table(multiplier_chests)
-        if picked:
-            multiplier = picked["value"]
-            total_additive *= multiplier
-            chest_results.append(picked)
-
-    # --- Roll bombs ---
+# Generate one round outcome
+def generate_outcome(bet=10, chests_per_round=3):
+    additives = []
+    multipliers = []
     bombs = 0
-    rand_bomb = random.random()
-    if rand_bomb < bomb_probs[2]:
-        bombs = 3
-    elif rand_bomb < bomb_probs[1]:
-        bombs = 2
-    elif rand_bomb < bomb_probs[0]:
-        bombs = 1
 
-    if bombs > 0:
-      total_additive /= 2 ** bombs
-      for _ in range(bombs):
-        chest_results.append({"name": "bomb", "value": 0, "type": "bomb"})
+    for _ in range(chests_per_round):
+        chest = pick_random_chest()
+        if chest["type"] == "additive":
+            additives.append(chest["value"])
+        elif chest["type"] == "multiplier":
+            multipliers.append(chest["value"])
+        elif chest["type"] == "bomb":
+            bombs += 1
 
-    payout = total_additive * bet
-    return {"payout": payout, "chests": chest_results, "total_additive": total_additive}
+    base = sum(additives)
+    multi = math.prod(multipliers) if multipliers else 1
+    payout = base * multi * (0.5 ** bombs)
 
-# --- RTP Simulation ---
-def simulate_rtp(num_rounds=1000000, bet=1, chests_per_round=3, print_samples=5):
+    return {
+        "payout": payout * bet,
+        "additives": additives,
+        "multipliers": multipliers,
+        "bombs": bombs,
+        "chests": [pick_random_chest() for _ in range(chests_per_round)]  # for compatibility
+    }
+
+# RTP Simulation
+def simulate_rtp(num_rounds=100000, bet=10, chests_per_round=3, print_samples=5):
     total_return = 0
     sample_rounds = []
 
@@ -95,11 +66,13 @@ def simulate_rtp(num_rounds=1000000, bet=1, chests_per_round=3, print_samples=5)
     avg_return = total_return / num_rounds
     rtp = avg_return / bet
     stdev = math.sqrt(
-        sum((r["payout"] - avg_return) ** 2 for r in sample_rounds) / num_rounds
-    )
-    max_win = max(r["payout"] for r in sample_rounds)
+        sum((r["payout"] - avg_return) ** 2 for r in sample_rounds) / len(sample_rounds)
+    ) if sample_rounds else 0
+    max_win = max((r["payout"] for r in sample_rounds), default=0)
 
-    print(f"Sample rounds (first {print_samples}):", sample_rounds)
+    print(f"Sample rounds (first {print_samples}):")
+    for r in sample_rounds:
+        print(f"  Payout: {r['payout']:.2f}, Additives: {r['additives']}, Multipliers: {r['multipliers']}, Bombs: {r['bombs']}")
     print(f"Simulated {num_rounds} rounds -> RTP: {rtp * 100:.2f}%")
 
     return {
@@ -110,7 +83,7 @@ def simulate_rtp(num_rounds=1000000, bet=1, chests_per_round=3, print_samples=5)
         "max_win": max_win,
     }
 
-# --- Example ---
+# Example
 if __name__ == "__main__":
-    results = simulate_rtp(10000, 1, 3, 5)
+    results = simulate_rtp(10000, 10, 3, 5)
     print("Overall results:", results)

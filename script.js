@@ -36,8 +36,8 @@ multiplier100xImg.src = "images/100x.png";
 // Game variables
 let gameState = "menu"; // 'menu', 'playing', 'ended'
 let roundTimer = 0;
-const roundDuration = 10000; // 10 seconds in ms
-let groundX = -200;
+const roundDuration = 15000; // 15 seconds in ms
+let groundX = 0;
 const groundSpeed = 1;
 const groundHeight = 100;
 let bet = 10;
@@ -47,6 +47,11 @@ let runningDisplayPayout = 0;
 let lastFramePayout = 0;
 let multiplierDisplayTime = 0;
 let lastTime = performance.now();
+let cameraX = 0; // Camera follows hero
+let lastSpawnTime = 0;
+const spawnInterval = 1500; // 1.5 seconds between spawns
+const startDelay = 1000; // 1 second delay before hero moves
+const spawnStartDelay = startDelay + 3000; // Start spawning 3 seconds after hero starts moving
 
 const hero = {
   x: 100,
@@ -121,6 +126,9 @@ let plannedChests = [];
 // Spawn control
 const chestsPerRound = 3;
 
+// Physics
+const gravity = 0.3;
+
 // Generate predetermined outcome
 function generateOutcome(bet) {
   let additives = [];
@@ -175,8 +183,17 @@ function generateChestsForRound(outcome) {
   // Position
   for (let i = 0; i < allTypes.length; i++) {
     let type = allTypes[i];
-    let x = 300 + i * 150 + Math.random() * 100;
-    planned.push({ x, y: -50, width: 50, height: 50, type, spawned: false });
+    let x = hero.x + 300 + i * 150 + Math.random() * 100;
+    planned.push({
+      x,
+      y: -50,
+      vx: Math.random() * 0.5 + 0.5,
+      vy: 0,
+      width: 50,
+      height: 50,
+      type,
+      spawned: false,
+    });
   }
   return planned;
 }
@@ -189,15 +206,17 @@ function startGame() {
   roundTimer = 0;
   lastFramePayout = 0;
   multiplierDisplayTime = 0;
-  hero.x = 50;
+  hero.x = 0;
   chests = [];
   currentOutcome = generateOutcome(bet);
   finalPayout = currentOutcome.payout;
   runningDisplayPayout = 0;
   console.log("Predetermined payout:", finalPayout);
   plannedChests = generateChestsForRound(currentOutcome);
-  groundX = -200;
+  groundX = 0;
+  cameraX = 0;
   lastTime = performance.now();
+  lastSpawnTime = 0;
 }
 
 // Main game loop
@@ -216,8 +235,17 @@ requestAnimationFrame(gameLoop);
 function update(delta) {
   const deltaFactor = delta / 16.67; // 60FPS base
 
-  // Move hero
-  hero.x += heroSpeed * deltaFactor;
+  // Move hero with exponentially increasing speed after delay
+  let currentSpeed = 0;
+  if (roundTimer >= startDelay) {
+    let t = (roundTimer - startDelay) / (roundDuration - startDelay); // 0 to 1 after delay
+    let speedMultiplier = 1 + t * 12; // From 1x to 13x speed
+    currentSpeed = heroSpeed * speedMultiplier;
+  }
+  hero.x += currentSpeed * deltaFactor;
+
+  // Camera stays at start
+  // cameraX = 0;
 
   // Scroll ground
   groundX -= groundSpeed * deltaFactor;
@@ -234,22 +262,30 @@ function update(delta) {
   // Update chests
   chests.forEach((chest) => {
     if (!chest.landed) {
-      chest.y += 4 * deltaFactor;
+      chest.vy += gravity * deltaFactor;
+      chest.x += chest.vx * deltaFactor;
+      chest.y += chest.vy * deltaFactor;
       if (chest.y + chest.height >= canvas.height - groundHeight) {
         chest.landed = true;
         chest.y = canvas.height - groundHeight - chest.height;
+        chest.vx = 0;
+        chest.vy = 0;
       }
     }
   });
   chests = chests.filter((c) => c.y < canvas.height);
 
-  // Spawn planned chests
-  plannedChests.forEach((pChest, index) => {
-    if (!pChest.spawned && hero.x > pChest.x - 500) {
-      chests.push({ ...pChest, landed: false });
-      pChest.spawned = true;
-    }
-  });
+  // Spawn planned chests with staggered timing after hero has been running
+  if (
+    plannedChests.length > 0 &&
+    roundTimer >= spawnStartDelay &&
+    roundTimer - lastSpawnTime >= spawnInterval
+  ) {
+    let pChest = plannedChests.shift();
+    pChest.x = hero.x + 400 + Math.random() * 200; // Spawn ahead of hero
+    chests.push({ ...pChest, landed: false });
+    lastSpawnTime = roundTimer;
+  }
 
   // Collision
   chests.forEach((chest, index) => {
@@ -323,8 +359,9 @@ function draw() {
     let imgHeight = groundImg.naturalHeight || groundImg.height;
     let scale = groundHeight / imgHeight;
     let drawWidth = imgWidth * scale;
-    let numStrips = 20; // Enough strips to cover scrolling
-    for (let i = 0; i < numStrips; i++) {
+    let numStrips = 100; // Endless ground coverage
+    for (let i = -10; i < numStrips; i++) {
+      // Start from negative to cover left side
       let x = groundX + i * (drawWidth - 1); // Overlap by 1 pixel
       ctx.drawImage(
         groundImg,
@@ -398,7 +435,7 @@ function draw() {
 function restartGame() {
   gameState = "menu";
   roundTimer = 0;
-  hero.x = 50;
+  hero.x = 0;
   bet = 10;
   currentOutcome = null;
   finalPayout = 0;
